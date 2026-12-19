@@ -11,6 +11,17 @@ interface TalkingAvatarPanelProps {
     answer: string,
     charSpeedMs: number
   ) => void;
+  onAvatarStop?: () => void;
+}
+
+interface ChatMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+interface CachedQaEntry {
+  answer: string;
+  ts: number;
 }
 
 interface SpeechRecognitionEventLike {
@@ -35,10 +46,124 @@ interface SpeechRecognitionLike {
 }
 
 const SPEED_OPTIONS = [1.0, 1.2, 1.35, 1.5, 1.75];
+const CACHE_KEY = "portfolio_qa_cache_v1";
+const HISTORY_KEY = "portfolio_qa_history_v1";
+const TOKENS_KEY = "portfolio_qa_tokens_v1";
+const MAX_CACHE_ENTRIES = 50;
+const MAX_HISTORY_MESSAGES = 8; // last 4 turns
+const SESSION_TOKEN_LIMIT = 10000;
+const TOKEN_WINDOW_MS = 60 * 60 * 1000; // 1 hour
+
+function normalizeCacheKey(q: string): string {
+  return q
+    .toLowerCase()
+    .trim()
+    .replace(/[^\w\s]/g, "")
+    .replace(/\s+/g, " ");
+}
+
+function sanitizeForSpeech(text: string): string {
+  return text
+    .replace(/[*_`#]/g, "")
+    .replace(/\bNext\.js\b/gi, "Next JS")
+    .replace(/\bNode\.js\b/gi, "Node JS")
+    .replace(/\bB\.Tech\.?/gi, "B Tech")
+    .replace(/\bAI\/ML\b/gi, "AI and ML")
+    .replace(/\bCI\/CD\b/gi, "CI CD")
+    .replace(/(\d+(?:\.\d+)?)\/(\d+(?:,\d+)?)/g, "$1 out of $2")
+    .replace(/([a-zA-Z])\/([a-zA-Z])/g, "$1 and $2")
+    .replace(/https?:\/\/\S+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function readLocalCache(key: string): string | null {
+  try {
+    const raw = localStorage.getItem(CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, CachedQaEntry>;
+    return parsed[key]?.answer ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalCache(key: string, answer: string): void {
+  try {
+    const raw = localStorage.getItem(CACHE_KEY);
+    const parsed: Record<string, CachedQaEntry> = raw ? JSON.parse(raw) : {};
+    parsed[key] = { answer, ts: Date.now() };
+
+    const entries = Object.entries(parsed);
+    if (entries.length > MAX_CACHE_ENTRIES) {
+      entries.sort((a, b) => a[1].ts - b[1].ts);
+      const trimmed = entries.slice(entries.length - MAX_CACHE_ENTRIES);
+      localStorage.setItem(CACHE_KEY, JSON.stringify(Object.fromEntries(trimmed)));
+    } else {
+      localStorage.setItem(CACHE_KEY, JSON.stringify(parsed));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function readSessionHistory(): ChatMessage[] {
+  try {
+    const raw = sessionStorage.getItem(HISTORY_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as ChatMessage[];
+    return Array.isArray(parsed) ? parsed.slice(-MAX_HISTORY_MESSAGES) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeSessionHistory(history: ChatMessage[]): void {
+  try {
+    sessionStorage.setItem(
+      HISTORY_KEY,
+      JSON.stringify(history.slice(-MAX_HISTORY_MESSAGES))
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function readTokenUsage(): { tokens: number; resetAt: number } {
+  const now = Date.now();
+  try {
+    const raw = localStorage.getItem(TOKENS_KEY);
+    if (!raw) return { tokens: 0, resetAt: now + TOKEN_WINDOW_MS };
+    const parsed = JSON.parse(raw) as { tokens?: number; resetAt?: number };
+    if (!parsed.resetAt || now > parsed.resetAt) {
+      const fresh = { tokens: 0, resetAt: now + TOKEN_WINDOW_MS };
+      localStorage.setItem(TOKENS_KEY, JSON.stringify(fresh));
+      return fresh;
+    }
+    return { tokens: parsed.tokens ?? 0, resetAt: parsed.resetAt };
+  } catch {
+    return { tokens: 0, resetAt: now + TOKEN_WINDOW_MS };
+  }
+}
+
+function addTokenUsage(delta: number): number {
+  const current = readTokenUsage();
+  const next = {
+    tokens: current.tokens + delta,
+    resetAt: current.resetAt,
+  };
+  try {
+    localStorage.setItem(TOKENS_KEY, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+  return next.tokens;
+}
 
 export default function TalkingAvatarPanel({
   onAvatarThinking,
   onAvatarSpeakStart,
+  onAvatarStop,
 }: TalkingAvatarPanelProps) {
   const [lastAsked, setLastAsked] = useState<string | null>(null);
   const [isListening, setIsListening] = useState(false);
@@ -48,6 +173,8 @@ export default function TalkingAvatarPanel({
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [selectedVoiceURI, setSelectedVoiceURI] = useState<string>("");
   const [speechRate, setSpeechRate] = useState<number>(1.35);
+  const [sessionTokens, setSessionTokens] = useState<number>(0);
+  const [showInfoDialog, setShowInfoDialog] = useState<boolean>(false);
   const [avatarMode, setAvatarMode] = useState<"loading" | "3d" | "fallback">(
     "loading"
   );
@@ -58,7 +185,25 @@ export default function TalkingAvatarPanel({
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const speakRequestIdRef = useRef(0);
 
-  // Initialize 3D male TalkingAvatar with 2D fallback on failure
+  // Restore session token count (auto-resets every hour)
+  useEffect(() => {
+    const { tokens } = readTokenUsage();
+    setSessionTokens(tokens);
+  }, []);
+
+  // Close info dialog on Escape key
+  useEffect(() => {
+    if (!showInfoDialog) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setShowInfoDialog(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showInfoDialog]);
+
+  // Initialize 3D Kenji TalkingAvatar with 2D fallback on failure
   useEffect(() => {
     const container = avatarContainerRef.current;
     if (!container) return;
@@ -147,18 +292,24 @@ export default function TalkingAvatarPanel({
     };
   }, [selectedVoiceURI]);
 
-  const stopSpeaking = useCallback(() => {
-    speakRequestIdRef.current += 1;
-    avatarInstanceRef.current?.stopSpeaking();
-    if (fallbackAudioRef.current) {
-      fallbackAudioRef.current.pause();
-      fallbackAudioRef.current = null;
-    }
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
-    setIsSpeaking(false);
-  }, []);
+  const stopSpeaking = useCallback(
+    (notifyTerminal = false) => {
+      speakRequestIdRef.current += 1;
+      avatarInstanceRef.current?.stopSpeaking();
+      if (fallbackAudioRef.current) {
+        fallbackAudioRef.current.pause();
+        fallbackAudioRef.current = null;
+      }
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+      setIsSpeaking(false);
+      if (notifyTerminal) {
+        onAvatarStop?.();
+      }
+    },
+    [onAvatarStop]
+  );
 
   const speakWithBrowserFallback = useCallback(
     (questionText: string, text: string) => {
@@ -173,6 +324,7 @@ export default function TalkingAvatarPanel({
       }
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = "en-IN";
       if (selectedVoiceURI) {
         const chosen = voices.find((v) => v.voiceURI === selectedVoiceURI);
         if (chosen) utterance.voice = chosen;
@@ -190,37 +342,134 @@ export default function TalkingAvatarPanel({
     [onAvatarSpeakStart, selectedVoiceURI, speechRate, voices]
   );
 
-  const speakText = useCallback(
-    async (questionText: string, text: string) => {
-      stopSpeaking();
-      const requestId = ++speakRequestIdRef.current;
-      setIsSpeaking(true);
+  const fetchAnswerFromLlmOrFallback = useCallback(
+    async (
+      questionText: string
+    ): Promise<{ answer: string; tokensUsed: number }> => {
+      const normalizedKey = normalizeCacheKey(questionText);
+      const cached = readLocalCache(normalizedKey);
+      if (cached) {
+        const history = readSessionHistory();
+        writeSessionHistory([
+          ...history,
+          { role: "user", content: questionText },
+          { role: "assistant", content: cached },
+        ]);
+        return { answer: cached, tokensUsed: 0 };
+      }
 
+      // If hourly token quota is exhausted, skip LLM call until reset
+      const currentUsage = readTokenUsage();
+      setSessionTokens(currentUsage.tokens);
+      if (currentUsage.tokens >= SESSION_TOKEN_LIMIT) {
+        const local = answerPortfolioQuestion(questionText);
+        writeSessionHistory([
+          ...readSessionHistory(),
+          { role: "user", content: questionText },
+          { role: "assistant", content: local.answer },
+        ]);
+        return { answer: local.answer, tokensUsed: 0 };
+      }
+
+      const history = readSessionHistory();
+      const callChat = async (endpoint: string) => {
+        const r = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question: questionText, history }),
+        });
+        if (!r.ok) throw new Error(`Chat HTTP ${r.status}`);
+        return r.json() as Promise<{
+          answer?: string;
+          tokensUsed?: number;
+          fallback?: boolean;
+          source?: string;
+        }>;
+      };
+
+      try {
+        let data;
+        const isLocalhost =
+          typeof window !== "undefined" &&
+          (window.location.hostname === "localhost" ||
+            window.location.hostname === "127.0.0.1");
+
+        try {
+          data = await callChat("/api/chat");
+        } catch (err) {
+          if (!isLocalhost) throw err;
+          data = await callChat("http://localhost:3001/api/chat");
+        }
+
+        if (data.fallback || !data.answer) {
+          throw new Error("Fallback requested");
+        }
+
+        const tokens = typeof data.tokensUsed === "number" ? data.tokensUsed : 0;
+
+        if (data.source === "groq") {
+          writeLocalCache(normalizedKey, data.answer);
+        }
+        writeSessionHistory([
+          ...history,
+          { role: "user", content: questionText },
+          { role: "assistant", content: data.answer },
+        ]);
+        return { answer: data.answer, tokensUsed: tokens };
+      } catch {
+        const local = answerPortfolioQuestion(questionText);
+        writeSessionHistory([
+          ...history,
+          { role: "user", content: questionText },
+          { role: "assistant", content: local.answer },
+        ]);
+        return { answer: local.answer, tokensUsed: 0 };
+      }
+    },
+    []
+  );
+
+  const speakText = useCallback(
+    async (
+      questionText: string,
+      answerText: string,
+      tokensUsed: number,
+      requestId: number
+    ) => {
       const charSpeedMs = Math.max(
         28,
         Math.min(70, Math.round(1000 / (14 * speechRate)))
       );
+      const spokenText = sanitizeForSpeech(answerText);
 
-      if (avatarMode === "3d" && avatarInstanceRef.current) {
-        avatarInstanceRef.current.setStatus("thinking");
-      }
+      const commitResponseAndTokens = () => {
+        if (tokensUsed > 0) {
+          setSessionTokens(addTokenUsage(tokensUsed));
+        }
+        onAvatarSpeakStart?.(questionText, answerText, charSpeedMs);
+      };
 
       try {
         const fetchTts = async (endpoint: string) => {
           const r = await fetch(endpoint, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ text, rate: speechRate }),
+            body: JSON.stringify({ text: spokenText, rate: speechRate }),
           });
           if (!r.ok) throw new Error(`TTS HTTP ${r.status}`);
           return r.arrayBuffer();
         };
 
         let audioBuffer: ArrayBuffer;
+        const isLocalhost =
+          typeof window !== "undefined" &&
+          (window.location.hostname === "localhost" ||
+            window.location.hostname === "127.0.0.1");
+
         try {
           audioBuffer = await fetchTts("/api/tts");
-        } catch {
-          // In local npm run dev, use companion dev-tts server on port 3001
+        } catch (err) {
+          if (!isLocalhost) throw err;
           audioBuffer = await fetchTts("http://localhost:3001/api/tts");
         }
 
@@ -228,19 +477,20 @@ export default function TalkingAvatarPanel({
 
         if (avatarMode === "3d" && avatarInstanceRef.current) {
           avatarInstanceRef.current.setStatus("listening");
-          onAvatarSpeakStart?.(questionText, text, charSpeedMs);
+          commitResponseAndTokens();
           await avatarInstanceRef.current.speak(audioBuffer);
-          setIsSpeaking(false);
+          if (requestId === speakRequestIdRef.current) {
+            setIsSpeaking(false);
+          }
           return;
         }
 
-        // Play MP3 on 2D fallback if 3D avatar is unavailable
         const blob = new Blob([audioBuffer], { type: "audio/mpeg" });
         const url = URL.createObjectURL(blob);
         const audio = new Audio(url);
         fallbackAudioRef.current = audio;
         audio.onplay = () => {
-          onAvatarSpeakStart?.(questionText, text, charSpeedMs);
+          commitResponseAndTokens();
         };
         audio.onended = () => {
           URL.revokeObjectURL(url);
@@ -248,36 +498,53 @@ export default function TalkingAvatarPanel({
         };
         audio.onerror = () => {
           URL.revokeObjectURL(url);
-          speakWithBrowserFallback(questionText, text);
+          if (tokensUsed > 0) {
+            setSessionTokens(addTokenUsage(tokensUsed));
+          }
+          speakWithBrowserFallback(questionText, spokenText);
         };
         await audio.play();
       } catch {
-        // Fallback to browser speechSynthesis when /api/tts is unavailable (e.g., plain npm run dev)
+        if (requestId !== speakRequestIdRef.current) return;
         if (avatarInstanceRef.current) {
           avatarInstanceRef.current.setStatus("listening");
         }
-        speakWithBrowserFallback(questionText, text);
+        if (tokensUsed > 0) {
+          setSessionTokens(addTokenUsage(tokensUsed));
+        }
+        speakWithBrowserFallback(questionText, spokenText);
       }
     },
-    [
-      avatarMode,
-      onAvatarSpeakStart,
-      speakWithBrowserFallback,
-      speechRate,
-      stopSpeaking,
-    ]
+    [avatarMode, onAvatarSpeakStart, speakWithBrowserFallback, speechRate]
   );
 
   const handleVoiceQuestion = useCallback(
-    (rawText: string) => {
+    async (rawText: string) => {
       const cleaned = rawText.trim();
       if (!cleaned) return;
-      const result = answerPortfolioQuestion(cleaned);
+
+      stopSpeaking();
+      const requestId = ++speakRequestIdRef.current;
+      setIsSpeaking(true);
       setLastAsked(cleaned);
       onAvatarThinking?.(cleaned);
-      void speakText(cleaned, result.answer);
+
+      if (avatarMode === "3d" && avatarInstanceRef.current) {
+        avatarInstanceRef.current.setStatus("thinking");
+      }
+
+      const { answer, tokensUsed } = await fetchAnswerFromLlmOrFallback(cleaned);
+      if (requestId !== speakRequestIdRef.current) return;
+
+      await speakText(cleaned, answer, tokensUsed, requestId);
     },
-    [onAvatarThinking, speakText]
+    [
+      avatarMode,
+      fetchAnswerFromLlmOrFallback,
+      onAvatarThinking,
+      speakText,
+      stopSpeaking,
+    ]
   );
 
   const toggleMic = () => {
@@ -304,7 +571,7 @@ export default function TalkingAvatarPanel({
     recognition.onresult = (event: SpeechRecognitionEventLike) => {
       const transcript = event.results?.[0]?.[0]?.transcript;
       if (transcript) {
-        handleVoiceQuestion(transcript);
+        void handleVoiceQuestion(transcript);
       }
     };
     recognition.onerror = () => setIsListening(false);
@@ -315,18 +582,76 @@ export default function TalkingAvatarPanel({
     recognition.start();
   };
 
+  const remainingTokens = Math.max(0, SESSION_TOKEN_LIMIT - sessionTokens);
+
   return (
     <div
-      className="w-full h-full flex flex-col justify-center gap-3 py-1 select-none"
+      className="relative w-full h-full flex flex-col justify-center gap-3 py-1 select-none"
       onClick={(e) => e.stopPropagation()}
     >
+      {/* Top-right Info Button (outside avatar card, inside 1st column) */}
+      <button
+        type="button"
+        onClick={() => setShowInfoDialog((prev) => !prev)}
+        title="Avatar info & token limit"
+        aria-label="Avatar info and token limit"
+        className="absolute top-1 right-1 z-20 w-7 h-7 rounded-full border border-gray-700 bg-black/80 text-cyan-400 hover:border-green-500 hover:text-green-400 flex items-center justify-center text-xs font-mono transition-colors cursor-pointer"
+      >
+        i
+      </button>
+
+      {/* Info Dialog */}
+      {showInfoDialog && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-sm rounded-xl border border-green-500/50 bg-black p-4 font-mono text-xs shadow-lg">
+            <div className="flex items-center justify-between border-b border-gray-800 pb-2 mb-3">
+              <span className="text-green-400 font-bold">
+                Harsh&apos;s Digital Doppelgänger
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowInfoDialog(false)}
+                className="text-gray-400 hover:text-red-400 cursor-pointer"
+                aria-label="Close info dialog"
+              >
+                ✕
+              </button>
+            </div>
+            <p className="text-gray-200 leading-relaxed">
+              This is Harsh&apos;s voice-enabled digital doppelgänger. Ask about
+              my internships, projects, research, or tech stack!
+            </p>
+            <p className="text-cyan-400 my-3">
+              Remaining tokens:{" "}
+              <span className="font-bold text-green-400">
+                {remainingTokens.toLocaleString()}
+              </span>{" "}
+              / {SESSION_TOKEN_LIMIT.toLocaleString()}{" "}
+              <span className="text-gray-400">(resets hourly)</span>
+            </p>
+            <p className="text-gray-400 text-[11px] leading-relaxed">
+              Once the token limit is reached, it automatically switches to
+              offline Q&amp;A—or you can explore everything using the terminal
+              commands on the right.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Holographic Avatar Card */}
       <div
         className={`avatar-holo-card flex flex-col items-center p-5 overflow-hidden ${
           isSpeaking ? "is-speaking" : isListening ? "is-listening" : ""
         }`}
       >
-        <div className="w-full flex items-center justify-end text-[11px] h-4 mb-1">
+        <div className="w-full flex items-center justify-between text-[11px] h-4 mb-1">
+          <span className="text-gray-500 font-mono">
+            Tokens:{" "}
+            <span className="text-cyan-400">
+              {sessionTokens.toLocaleString()}
+            </span>{" "}
+            / 10k
+          </span>
           {(isListening || isSpeaking) && (
             <span className="flex items-center gap-1.5 text-green-400">
               <span
@@ -341,7 +666,7 @@ export default function TalkingAvatarPanel({
           )}
         </div>
 
-        {/* 3D Male Avatar Container + 2D Fallback */}
+        {/* 3D Kenji Avatar Container + 2D Fallback */}
         <div className="relative w-56 h-56 sm:w-60 sm:h-60 lg:w-64 lg:h-64 rounded-2xl overflow-hidden flex items-center justify-center">
           <div
             ref={avatarContainerRef}
@@ -382,20 +707,20 @@ export default function TalkingAvatarPanel({
             <button
               type="button"
               onClick={toggleMic}
-              title={isListening ? "Stop listening" : "Ask by voice"}
+              title={isListening ? "Cancel listening" : "Ask by voice"}
               className={`px-3.5 py-2 rounded-md text-xs font-mono border transition-colors cursor-pointer ${
                 isListening
-                  ? "bg-cyan-500/20 border-cyan-400 text-cyan-300"
+                  ? "bg-red-500/20 border-red-400 text-red-300 hover:bg-red-500/30"
                   : "bg-black/70 border-gray-700 text-green-400 hover:border-green-500"
               }`}
             >
-              {isListening ? "● Listening" : "🎤 Talk"}
+              {isListening ? "✕ Cancel" : "🎤 Talk"}
             </button>
           )}
           {isSpeaking && (
             <button
               type="button"
-              onClick={stopSpeaking}
+              onClick={() => stopSpeaking(true)}
               title="Stop speaking"
               className="px-3.5 py-2 rounded-md text-xs font-mono border bg-red-500/20 border-red-400 text-red-300 hover:bg-red-500/30 transition-colors cursor-pointer"
             >

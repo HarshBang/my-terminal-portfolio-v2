@@ -59,6 +59,21 @@ function Typewriter({
 
   useEffect(() => {
     let i = 0;
+    let done = false;
+
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearInterval(timer);
+      setDisplayed(text);
+      if (terminalRef.current) {
+        terminalRef.current.scrollTop = terminalRef.current.scrollHeight;
+      }
+      setTimeout(() => {
+        window.dispatchEvent(new CustomEvent("typewriterComplete"));
+      }, 30);
+    };
+
     const timer = setInterval(() => {
       setDisplayed(text.slice(0, i + 1));
       if (terminalRef.current) {
@@ -66,14 +81,15 @@ function Typewriter({
       }
       i += 1;
       if (i >= text.length) {
-        clearInterval(timer);
-        setTimeout(() => {
-          window.dispatchEvent(new CustomEvent("typewriterComplete"));
-        }, 50);
+        finish();
       }
     }, speed);
 
-    return () => clearInterval(timer);
+    window.addEventListener("typewriterSkip", finish);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("typewriterSkip", finish);
+    };
   }, [text, speed, terminalRef]);
 
   return <span className="whitespace-pre-wrap">{displayed}</span>;
@@ -250,7 +266,7 @@ export default function Terminal() {
     pendingThinkingKeyRef.current = thinkingKey;
 
     const cmdLine = (
-      <div key={cmdLineKey} className="flex mt-2">
+      <div key={cmdLineKey} className="flex mt-3">
         <span className="text-cyan-400">bang@portfolio:~$</span>
         <div className="ml-2 flex-1 text-green-500">
           ask &quot;{question}&quot;
@@ -261,7 +277,7 @@ export default function Terminal() {
     const thinkingLine = (
       <div
         key={thinkingKey}
-        className="pl-3 text-gray-400 italic animate-pulse mb-2"
+        className="pl-3 text-gray-400 italic animate-pulse"
       >
         Thinking...
       </div>
@@ -281,9 +297,9 @@ export default function Terminal() {
       pendingThinkingKeyRef.current = null;
       const resKey = `avatar-a-${keyCounterRef.current++}`;
       const answerNode = (
-        <div key={resKey} className="pl-3 text-gray-200 mb-2">
+        <div key={resKey} className="pl-3 text-gray-200">
           <Typewriter
-            text={`${answer}\n`}
+            text={answer}
             speed={charSpeedMs}
             terminalRef={desktopTerminalRef}
           />
@@ -303,6 +319,29 @@ export default function Terminal() {
     },
     []
   );
+
+  const handleAvatarStop = useCallback(() => {
+    const thinkingKey = pendingThinkingKeyRef.current;
+    if (thinkingKey) {
+      pendingThinkingKeyRef.current = null;
+      const stoppedKey = `avatar-stop-${keyCounterRef.current++}`;
+      setHistoryOutput((prev) =>
+        prev.map((node) =>
+          React.isValidElement(node) && node.key === thinkingKey ? (
+            <div key={stoppedKey} className="pl-3 text-gray-500 italic">
+              Stopped.
+            </div>
+          ) : (
+            node
+          )
+        )
+      );
+      setIsTyping(false);
+      return;
+    }
+
+    window.dispatchEvent(new CustomEvent("typewriterSkip"));
+  }, []);
 
   const scheduleSequence = useCallback(
     (
@@ -349,7 +388,7 @@ export default function Terminal() {
       const activeRef = getActiveTerminalRef();
       const cmdLineKey = `cmd-${keyCounterRef.current++}`;
       const cmdLine = (
-        <div key={cmdLineKey} className="flex">
+        <div key={cmdLineKey} className="flex mt-3">
           <span className="text-cyan-400">bang@portfolio:~$</span>
           <div className="ml-2 flex-1 text-green-500">{rawCommand}</div>
         </div>
@@ -406,7 +445,6 @@ export default function Terminal() {
             });
           }
         }
-        items.push({ node: <div className="mt-2">&nbsp;</div>, durationMs: 80 });
         scheduleSequence(cmdLine, items);
         setInput("");
         setCursorPos(0);
@@ -429,7 +467,6 @@ export default function Terminal() {
             });
           }
         }
-        items.push({ node: <div className="mt-2">&nbsp;</div>, durationMs: 80 });
         scheduleSequence(cmdLine, items);
         setInput("");
         setCursorPos(0);
@@ -529,7 +566,6 @@ export default function Terminal() {
             node: <BulletLine text={item} terminalRef={activeRef} />,
             durationMs: item.length * 10 + 80,
           })),
-          { node: <div className="mt-2">&nbsp;</div>, durationMs: 80 },
         ];
         scheduleSequence(cmdLine, items);
         setInput("");
@@ -605,7 +641,6 @@ export default function Terminal() {
             ),
             durationMs: 150,
           },
-          { node: <div className="mt-2">&nbsp;</div>, durationMs: 100 },
         ]);
         setInput("");
         setCursorPos(0);
@@ -615,29 +650,29 @@ export default function Terminal() {
       let responseText = "";
       switch (cmd) {
         case "help":
-          responseText = HELP_TEXT;
+          responseText = HELP_TEXT.trimEnd();
           break;
         case "who":
-          responseText = `${PORTFOLIO_DATA.who}\n\n`;
+          responseText = PORTFOLIO_DATA.who;
           break;
         case "tech":
-          responseText = `${PORTFOLIO_DATA.tech}\n\n`;
+          responseText = PORTFOLIO_DATA.tech;
           break;
         case "study":
-          responseText = `${PORTFOLIO_DATA.study.lines.join("\n")}\n\n${PORTFOLIO_DATA.study.coursework}\n\n`;
+          responseText = `${PORTFOLIO_DATA.study.lines.join("\n")}\n\n${PORTFOLIO_DATA.study.coursework}`;
           break;
         case "ls":
           responseText =
-            "All commands: who work tech jobs study wins ping resume ls pwd cls hack sudo\n\n";
+            "All commands: who work tech jobs study wins ping resume ls pwd cls hack sudo";
           break;
         case "pwd":
-          responseText = "~/projects/portfolio :: hosted on netlify\n\n";
+          responseText = "~/projects/portfolio :: hosted on netlify";
           break;
         case "hack":
-          responseText = HACK_TEXT;
+          responseText = HACK_TEXT.trimEnd();
           break;
         case "sudo":
-          responseText = SUDO_TEXT;
+          responseText = SUDO_TEXT.trimEnd();
           break;
         case "resume": {
           try {
@@ -648,15 +683,15 @@ export default function Terminal() {
             link.click();
             document.body.removeChild(link);
             responseText =
-              "✓ Resume download initiated! Check your downloads directory.\n\n";
+              "✓ Resume download initiated! Check your downloads directory.";
           } catch {
             responseText =
-              "✗ Resume file not found. Please contact me directly for my resume.\n\n";
+              "✗ Resume file not found. Please contact me directly for my resume.";
           }
           break;
         }
         default:
-          responseText = `Command not found: '${cmd}'.\nType 'help' for commands.\n\n`;
+          responseText = `Command not found: '${cmd}'.\nType 'help' for commands.`;
       }
 
       const resKey = `res-${keyCounterRef.current++}`;
@@ -733,23 +768,20 @@ export default function Terminal() {
   };
 
   const welcomeBlock = (
-    <>
+    <div className="mb-1">
       <p>
         <span className="text-cyan-400">bang@portfolio:~$</span>{" "}
         <span className="text-green-500">welcome</span>
       </p>
       <p className="text-white">{PORTFOLIO_DATA.welcomeRole}</p>
-      <p className="text-white">
-        <br />
+      <p className="text-white mt-2">
         Welcome to my interactive portfolio terminal!
       </p>
       <p className="text-white">
         Type &apos;help&apos; to see available commands (or use the voice avatar
         on the left).
       </p>
-      <p>&nbsp;</p>
-      <br />
-    </>
+    </div>
   );
 
   return (
@@ -759,7 +791,11 @@ export default function Terminal() {
         <h1 className="text-2xl text-green-500 font-bold">
           {PORTFOLIO_DATA.name}
         </h1>
-        <p className="text-gray-400">{PORTFOLIO_DATA.tagline}</p>
+        <p className="text-gray-400">
+          <span className="block sm:inline">AI/ML &amp; Full-Stack Engineer</span>
+          <span className="hidden sm:inline"> | </span>
+          <span className="block sm:inline">Building with Code and Data</span>
+        </p>
       </div>
 
       <hr className="border-gray-700 border-t-2 my-4" />
@@ -774,6 +810,7 @@ export default function Terminal() {
           <TalkingAvatarPanel
             onAvatarThinking={handleAvatarThinking}
             onAvatarSpeakStart={handleAvatarSpeakStart}
+            onAvatarStop={handleAvatarStop}
           />
         </div>
 
@@ -783,16 +820,21 @@ export default function Terminal() {
         {/* Right Panel: Terminal */}
         <div className="flex-1 flex flex-col min-h-0 min-w-0">
           {/* Mobile Avatar View */}
-          {showMobileAvatar && (
-            <div className="lg:hidden flex-1 flex justify-center items-center animate-slide-down px-4 min-h-0 overflow-y-auto">
-              <div className="w-full max-w-[360px] mx-auto">
-                <TalkingAvatarPanel
-                  onAvatarThinking={handleAvatarThinking}
-                  onAvatarSpeakStart={handleAvatarSpeakStart}
-                />
-              </div>
+          <div
+            className={
+              showMobileAvatar
+                ? "lg:hidden flex-1 flex justify-center items-center animate-slide-down px-4 min-h-0 overflow-y-auto"
+                : "hidden"
+            }
+          >
+            <div className="w-full max-w-[360px] mx-auto">
+              <TalkingAvatarPanel
+                onAvatarThinking={handleAvatarThinking}
+                onAvatarSpeakStart={handleAvatarSpeakStart}
+                onAvatarStop={handleAvatarStop}
+              />
             </div>
-          )}
+          </div>
 
           {/* Mobile Toggle Button */}
           <div className="lg:hidden flex justify-center mb-2 flex-shrink-0">
@@ -818,16 +860,18 @@ export default function Terminal() {
             <hr className="border-gray-700 my-2" />
           </div>
 
-          {/* Mobile Terminal Output */}
-          {!showMobileAvatar && (
-            <div
-              ref={mobileTerminalRef}
-              className="flex-1 overflow-y-auto px-4 min-h-0 text-xs sm:text-sm lg:hidden"
-            >
-              {welcomeBlock}
-              {historyOutput}
-            </div>
-          )}
+          {/* Mobile Terminal Output (kept mounted via CSS hidden so history never re-animates) */}
+          <div
+            ref={mobileTerminalRef}
+            className={
+              showMobileAvatar
+                ? "hidden"
+                : "flex-1 overflow-y-auto px-4 min-h-0 text-xs sm:text-sm lg:hidden"
+            }
+          >
+            {welcomeBlock}
+            {historyOutput}
+          </div>
 
           {/* Desktop Terminal Output */}
           <div

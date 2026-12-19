@@ -167,7 +167,7 @@ export function answerPortfolioQuestion(rawQuery: string): {
 
   return {
     answer:
-      "I'm Harsh Bang, an AI/ML & Full-Stack Engineer. Try asking about my internship at Feuji, my Hybrid RAG or GPT-2 projects, my IEEE ICICI 2026 paper, my tech stack, or how to contact me!",
+      "I can't answer that directly. Try asking about my internship at Feuji, my Hybrid RAG or GPT-2 projects, my IEEE ICICI 2026 paper, my tech stack, or how to contact me!",
     suggestedCommand: "help",
   };
 }
