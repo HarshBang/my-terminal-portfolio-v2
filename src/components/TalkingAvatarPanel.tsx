@@ -1,10 +1,16 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { AVATARS, TalkingAvatar } from "@interviewflowai/talking-avatar";
 import { answerPortfolioQuestion } from "@/lib/localQa";
 
 interface TalkingAvatarPanelProps {
-  onAvatarAnswer?: (question: string, answer: string) => void;
+  onAvatarThinking?: (question: string) => void;
+  onAvatarSpeakStart?: (
+    question: string,
+    answer: string,
+    charSpeedMs: number
+  ) => void;
 }
 
 interface SpeechRecognitionEventLike {
@@ -28,8 +34,11 @@ interface SpeechRecognitionLike {
   stop: () => void;
 }
 
+const SPEED_OPTIONS = [1.0, 1.2, 1.35, 1.5, 1.75];
+
 export default function TalkingAvatarPanel({
-  onAvatarAnswer,
+  onAvatarThinking,
+  onAvatarSpeakStart,
 }: TalkingAvatarPanelProps) {
   const [lastAsked, setLastAsked] = useState<string | null>(null);
   const [isListening, setIsListening] = useState(false);
@@ -39,11 +48,55 @@ export default function TalkingAvatarPanel({
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [selectedVoiceURI, setSelectedVoiceURI] = useState<string>("");
   const [speechRate, setSpeechRate] = useState<number>(1.35);
+  const [avatarMode, setAvatarMode] = useState<"loading" | "3d" | "fallback">(
+    "loading"
+  );
 
-  const SPEED_OPTIONS = [1.0, 1.2, 1.35, 1.5, 1.75];
-
+  const avatarContainerRef = useRef<HTMLDivElement | null>(null);
+  const avatarInstanceRef = useRef<TalkingAvatar | null>(null);
+  const fallbackAudioRef = useRef<HTMLAudioElement | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const speakRequestIdRef = useRef(0);
 
+  // Initialize 3D male TalkingAvatar with 2D fallback on failure
+  useEffect(() => {
+    const container = avatarContainerRef.current;
+    if (!container) return;
+
+    let disposed = false;
+    let instance: TalkingAvatar | null = null;
+
+    try {
+      instance = new TalkingAvatar({
+        container,
+        avatarUrl: AVATARS.kenji,
+        onError: () => {
+          if (!disposed) setAvatarMode("fallback");
+        },
+      });
+      avatarInstanceRef.current = instance;
+
+      instance.ready
+        .then(() => {
+          if (!disposed) setAvatarMode("3d");
+        })
+        .catch(() => {
+          if (!disposed) setAvatarMode("fallback");
+        });
+    } catch {
+      setAvatarMode("fallback");
+    }
+
+    return () => {
+      disposed = true;
+      if (instance) {
+        instance.dispose();
+      }
+      avatarInstanceRef.current = null;
+    };
+  }, []);
+
+  // Initialize browser speech recognition + fallback speechSynthesis voices
   useEffect(() => {
     if (typeof window === "undefined") return;
     const win = window as unknown as {
@@ -84,15 +137,38 @@ export default function TalkingAvatarPanel({
         window.speechSynthesis.cancel();
         window.speechSynthesis.onvoiceschanged = null;
       }
+      if (fallbackAudioRef.current) {
+        fallbackAudioRef.current.pause();
+        fallbackAudioRef.current = null;
+      }
       if (recognitionRef.current) {
         recognitionRef.current.stop();
       }
     };
   }, [selectedVoiceURI]);
 
-  const speakText = useCallback(
-    (text: string) => {
+  const stopSpeaking = useCallback(() => {
+    speakRequestIdRef.current += 1;
+    avatarInstanceRef.current?.stopSpeaking();
+    if (fallbackAudioRef.current) {
+      fallbackAudioRef.current.pause();
+      fallbackAudioRef.current = null;
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    setIsSpeaking(false);
+  }, []);
+
+  const speakWithBrowserFallback = useCallback(
+    (questionText: string, text: string) => {
+      const charSpeedMs = Math.max(
+        28,
+        Math.min(70, Math.round(1000 / (14 * speechRate)))
+      );
       if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+        onAvatarSpeakStart?.(questionText, text, charSpeedMs);
+        setIsSpeaking(false);
         return;
       }
       window.speechSynthesis.cancel();
@@ -103,20 +179,94 @@ export default function TalkingAvatarPanel({
       }
       utterance.rate = speechRate;
       utterance.pitch = 1.0;
-      utterance.onstart = () => setIsSpeaking(true);
+      utterance.onstart = () => {
+        setIsSpeaking(true);
+        onAvatarSpeakStart?.(questionText, text, charSpeedMs);
+      };
       utterance.onend = () => setIsSpeaking(false);
       utterance.onerror = () => setIsSpeaking(false);
       window.speechSynthesis.speak(utterance);
     },
-    [selectedVoiceURI, speechRate, voices]
+    [onAvatarSpeakStart, selectedVoiceURI, speechRate, voices]
   );
 
-  const stopSpeaking = useCallback(() => {
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
-    setIsSpeaking(false);
-  }, []);
+  const speakText = useCallback(
+    async (questionText: string, text: string) => {
+      stopSpeaking();
+      const requestId = ++speakRequestIdRef.current;
+      setIsSpeaking(true);
+
+      const charSpeedMs = Math.max(
+        28,
+        Math.min(70, Math.round(1000 / (14 * speechRate)))
+      );
+
+      if (avatarMode === "3d" && avatarInstanceRef.current) {
+        avatarInstanceRef.current.setStatus("thinking");
+      }
+
+      try {
+        const fetchTts = async (endpoint: string) => {
+          const r = await fetch(endpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text, rate: speechRate }),
+          });
+          if (!r.ok) throw new Error(`TTS HTTP ${r.status}`);
+          return r.arrayBuffer();
+        };
+
+        let audioBuffer: ArrayBuffer;
+        try {
+          audioBuffer = await fetchTts("/api/tts");
+        } catch {
+          // In local npm run dev, use companion dev-tts server on port 3001
+          audioBuffer = await fetchTts("http://localhost:3001/api/tts");
+        }
+
+        if (requestId !== speakRequestIdRef.current) return;
+
+        if (avatarMode === "3d" && avatarInstanceRef.current) {
+          avatarInstanceRef.current.setStatus("listening");
+          onAvatarSpeakStart?.(questionText, text, charSpeedMs);
+          await avatarInstanceRef.current.speak(audioBuffer);
+          setIsSpeaking(false);
+          return;
+        }
+
+        // Play MP3 on 2D fallback if 3D avatar is unavailable
+        const blob = new Blob([audioBuffer], { type: "audio/mpeg" });
+        const url = URL.createObjectURL(blob);
+        const audio = new Audio(url);
+        fallbackAudioRef.current = audio;
+        audio.onplay = () => {
+          onAvatarSpeakStart?.(questionText, text, charSpeedMs);
+        };
+        audio.onended = () => {
+          URL.revokeObjectURL(url);
+          setIsSpeaking(false);
+        };
+        audio.onerror = () => {
+          URL.revokeObjectURL(url);
+          speakWithBrowserFallback(questionText, text);
+        };
+        await audio.play();
+      } catch {
+        // Fallback to browser speechSynthesis when /api/tts is unavailable (e.g., plain npm run dev)
+        if (avatarInstanceRef.current) {
+          avatarInstanceRef.current.setStatus("listening");
+        }
+        speakWithBrowserFallback(questionText, text);
+      }
+    },
+    [
+      avatarMode,
+      onAvatarSpeakStart,
+      speakWithBrowserFallback,
+      speechRate,
+      stopSpeaking,
+    ]
+  );
 
   const handleVoiceQuestion = useCallback(
     (rawText: string) => {
@@ -124,12 +274,10 @@ export default function TalkingAvatarPanel({
       if (!cleaned) return;
       const result = answerPortfolioQuestion(cleaned);
       setLastAsked(cleaned);
-      speakText(result.answer);
-      if (onAvatarAnswer) {
-        onAvatarAnswer(cleaned, result.answer);
-      }
+      onAvatarThinking?.(cleaned);
+      void speakText(cleaned, result.answer);
     },
-    [onAvatarAnswer, speakText]
+    [onAvatarThinking, speakText]
   );
 
   const toggleMic = () => {
@@ -193,13 +341,32 @@ export default function TalkingAvatarPanel({
           )}
         </div>
 
-        <div className="relative w-52 h-52 sm:w-56 sm:h-56 lg:w-60 lg:h-60 rounded-2xl overflow-hidden flex items-center justify-center">
-          <img
-            src="/avatar.png"
-            alt="Harsh Bang avatar"
-            className="w-full h-full object-cover"
+        {/* 3D Male Avatar Container + 2D Fallback */}
+        <div className="relative w-56 h-56 sm:w-60 sm:h-60 lg:w-64 lg:h-64 rounded-2xl overflow-hidden flex items-center justify-center">
+          <div
+            ref={avatarContainerRef}
+            className={`w-full h-full ${
+              avatarMode === "fallback" ? "hidden" : "block"
+            }`}
           />
-          {(isSpeaking || isListening) && (
+
+          {avatarMode === "loading" && (
+            <div className="absolute inset-0 flex items-center justify-center">
+              <span className="text-xs font-mono text-green-400 animate-pulse">
+                Loading avatar...
+              </span>
+            </div>
+          )}
+
+          {avatarMode === "fallback" && (
+            <img
+              src="/avatar.png"
+              alt="Harsh Bang avatar"
+              className="absolute inset-0 w-full h-full object-cover"
+            />
+          )}
+
+          {avatarMode === "fallback" && (isSpeaking || isListening) && (
             <div className="absolute bottom-2 left-1/2 -translate-x-1/2 flex items-end gap-1 px-2.5 py-1 rounded-full bg-black/80 border border-green-500/40">
               <span className="w-1 h-3 bg-green-400 rounded-full eq-bar-1" />
               <span className="w-1 h-4 bg-cyan-400 rounded-full eq-bar-2" />
@@ -225,7 +392,7 @@ export default function TalkingAvatarPanel({
               {isListening ? "● Listening" : "🎤 Talk"}
             </button>
           )}
-          {ttsSupported && isSpeaking && (
+          {isSpeaking && (
             <button
               type="button"
               onClick={stopSpeaking}
@@ -235,7 +402,7 @@ export default function TalkingAvatarPanel({
               ■ Stop
             </button>
           )}
-          {ttsSupported && (
+          {(ttsSupported || avatarMode === "3d") && (
             <button
               type="button"
               onClick={() => {

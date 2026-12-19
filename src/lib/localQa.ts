@@ -138,7 +138,8 @@ export function answerPortfolioQuestion(rawQuery: string): {
     let score = 0;
 
     for (const phrase of entry.phrases) {
-      if (query.includes(phrase)) {
+      const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      if (new RegExp(`\\b${escaped}\\b`).test(query)) {
         score += 5;
       }
     }
@@ -146,7 +147,7 @@ export function answerPortfolioQuestion(rawQuery: string): {
     for (const kw of entry.keywords) {
       if (tokens.includes(kw)) {
         score += 3;
-      } else if (query.includes(kw) && kw.length >= 4) {
+      } else if (kw.length >= 4 && tokens.some((t) => t.startsWith(kw))) {
         score += 1.5;
       }
     }

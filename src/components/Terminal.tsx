@@ -180,6 +180,7 @@ export default function Terminal() {
   const desktopInputRef = useRef<HTMLInputElement | null>(null);
   const mobileInputRef = useRef<HTMLInputElement | null>(null);
   const keyCounterRef = useRef(0);
+  const pendingThinkingKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -239,39 +240,66 @@ export default function Terminal() {
     return () => window.removeEventListener("typewriterComplete", onComplete);
   }, [isMultiLine, focusInput, scrollToBottom]);
 
-  const handleAvatarAnswer = useCallback(
-    (question: string, answer: string) => {
+  const handleAvatarThinking = useCallback((question: string) => {
+    if (typeof window === "undefined" || window.innerWidth < 1024) {
+      return;
+    }
+
+    const cmdLineKey = `avatar-q-${keyCounterRef.current++}`;
+    const thinkingKey = `avatar-think-${keyCounterRef.current++}`;
+    pendingThinkingKeyRef.current = thinkingKey;
+
+    const cmdLine = (
+      <div key={cmdLineKey} className="flex mt-2">
+        <span className="text-cyan-400">bang@portfolio:~$</span>
+        <div className="ml-2 flex-1 text-green-500">
+          ask &quot;{question}&quot;
+        </div>
+      </div>
+    );
+
+    const thinkingLine = (
+      <div
+        key={thinkingKey}
+        className="pl-3 text-gray-400 italic animate-pulse mb-2"
+      >
+        Thinking...
+      </div>
+    );
+
+    setHistoryOutput((prev) => [...prev, cmdLine, thinkingLine]);
+    setIsTyping(true);
+  }, []);
+
+  const handleAvatarSpeakStart = useCallback(
+    (_question: string, answer: string, charSpeedMs: number) => {
       if (typeof window === "undefined" || window.innerWidth < 1024) {
-        // On mobile view, no text is needed—avatar just speaks and shows what user asked
         return;
       }
 
-      const cmdLineKey = `avatar-q-${keyCounterRef.current++}`;
+      const thinkingKey = pendingThinkingKeyRef.current;
+      pendingThinkingKeyRef.current = null;
       const resKey = `avatar-a-${keyCounterRef.current++}`;
-
-      const cmdLine = (
-        <div key={cmdLineKey} className="flex mt-2">
-          <span className="text-cyan-400">bang@portfolio:~$</span>
-          <div className="ml-2 flex-1 text-green-500">
-            ask &quot;{question}&quot;
-          </div>
+      const answerNode = (
+        <div key={resKey} className="pl-3 text-gray-200 mb-2">
+          <Typewriter
+            text={`${answer}\n`}
+            speed={charSpeedMs}
+            terminalRef={desktopTerminalRef}
+          />
         </div>
       );
 
-      setHistoryOutput((prev) => [...prev, cmdLine]);
-      setIsTyping(true);
-      setTimeout(() => {
-        setHistoryOutput((prev) => [
-          ...prev,
-          <div key={resKey} className="pl-3 text-gray-200 mb-2">
-            <Typewriter
-              text={`${answer}\n`}
-              speed={14}
-              terminalRef={desktopTerminalRef}
-            />
-          </div>,
-        ]);
-      }, 150);
+      setHistoryOutput((prev) => {
+        if (thinkingKey) {
+          return prev.map((node) =>
+            React.isValidElement(node) && node.key === thinkingKey
+              ? answerNode
+              : node
+          );
+        }
+        return [...prev, answerNode];
+      });
     },
     []
   );
@@ -743,7 +771,10 @@ export default function Terminal() {
       >
         {/* Desktop Left Panel: Local Voice Q&A Avatar */}
         <div className="hidden lg:flex lg:w-[340px] xl:w-[380px] 2xl:w-[410px] px-2 xl:px-3 items-center justify-center flex-shrink-0">
-          <TalkingAvatarPanel onAvatarAnswer={handleAvatarAnswer} />
+          <TalkingAvatarPanel
+            onAvatarThinking={handleAvatarThinking}
+            onAvatarSpeakStart={handleAvatarSpeakStart}
+          />
         </div>
 
         {/* Vertical Divider */}
@@ -755,7 +786,10 @@ export default function Terminal() {
           {showMobileAvatar && (
             <div className="lg:hidden flex-1 flex justify-center items-center animate-slide-down px-4 min-h-0 overflow-y-auto">
               <div className="w-full max-w-[360px] mx-auto">
-                <TalkingAvatarPanel onAvatarAnswer={handleAvatarAnswer} />
+                <TalkingAvatarPanel
+                  onAvatarThinking={handleAvatarThinking}
+                  onAvatarSpeakStart={handleAvatarSpeakStart}
+                />
               </div>
             </div>
           )}
