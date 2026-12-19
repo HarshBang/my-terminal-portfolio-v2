@@ -12,6 +12,7 @@ interface TalkingAvatarPanelProps {
     charSpeedMs: number
   ) => void;
   onAvatarStop?: () => void;
+  onSwitchToTerminal?: () => void;
 }
 
 interface ChatMessage {
@@ -164,6 +165,7 @@ export default function TalkingAvatarPanel({
   onAvatarThinking,
   onAvatarSpeakStart,
   onAvatarStop,
+  onSwitchToTerminal,
 }: TalkingAvatarPanelProps) {
   const [lastAsked, setLastAsked] = useState<string | null>(null);
   const [isListening, setIsListening] = useState(false);
@@ -175,6 +177,8 @@ export default function TalkingAvatarPanel({
   const [selectedVoiceURI, setSelectedVoiceURI] = useState<string>("");
   const [speechRate, setSpeechRate] = useState<number>(1.35);
   const [sessionTokens, setSessionTokens] = useState<number>(0);
+  const [isLimitReached, setIsLimitReached] = useState<boolean>(false);
+  const [limitToastVisible, setLimitToastVisible] = useState<boolean>(false);
   const [showInfoDialog, setShowInfoDialog] = useState<boolean>(false);
   const [avatarMode, setAvatarMode] = useState<"loading" | "3d" | "fallback">(
     "loading"
@@ -190,7 +194,17 @@ export default function TalkingAvatarPanel({
   useEffect(() => {
     const { tokens } = readTokenUsage();
     setSessionTokens(tokens);
+    if (tokens >= SESSION_TOKEN_LIMIT) {
+      setIsLimitReached(true);
+    }
   }, []);
+
+  // Auto-dismiss limit toast after 7 seconds
+  useEffect(() => {
+    if (!limitToastVisible) return;
+    const timer = setTimeout(() => setLimitToastVisible(false), 7000);
+    return () => clearTimeout(timer);
+  }, [limitToastVisible]);
 
   // Close info dialog on Escape key
   useEffect(() => {
@@ -368,6 +382,8 @@ export default function TalkingAvatarPanel({
       const currentUsage = readTokenUsage();
       setSessionTokens(currentUsage.tokens);
       if (currentUsage.tokens >= SESSION_TOKEN_LIMIT) {
+        setIsLimitReached(true);
+        setLimitToastVisible(true);
         const local = answerPortfolioQuestion(questionText);
         writeSessionHistory([
           ...readSessionHistory(),
@@ -408,6 +424,8 @@ export default function TalkingAvatarPanel({
         }
 
         if (data.fallback || !data.answer) {
+          setIsLimitReached(true);
+          setLimitToastVisible(true);
           throw new Error("Fallback requested");
         }
 
@@ -423,6 +441,7 @@ export default function TalkingAvatarPanel({
         ]);
         return { answer: data.answer, tokensUsed: tokens };
       } catch {
+        setLimitToastVisible(true);
         const local = answerPortfolioQuestion(questionText);
         writeSessionHistory([
           ...history,
@@ -592,22 +611,48 @@ export default function TalkingAvatarPanel({
   };
 
   const remainingTokens = Math.max(0, SESSION_TOKEN_LIMIT - sessionTokens);
+  const tokensExhausted = isLimitReached || remainingTokens === 0;
 
   return (
     <div
       className="relative w-full h-full flex flex-col justify-center gap-3 py-1 select-none"
       onClick={(e) => e.stopPropagation()}
     >
-      {/* Top-right Info Button (outside avatar card, inside 1st column) */}
-      <button
-        type="button"
-        onClick={() => setShowInfoDialog((prev) => !prev)}
-        title="Avatar info & token limit"
-        aria-label="Avatar info and token limit"
-        className="absolute top-2 right-3 z-20 w-7 h-7 rounded-full border border-gray-700 bg-black/80 text-cyan-400 hover:border-green-500 hover:text-green-400 flex items-center justify-center text-xs font-mono transition-colors cursor-pointer"
-      >
-        i
-      </button>
+      {/* 7-second Auto-Dismissing Limit Toast */}
+      {limitToastVisible && (
+        <div
+          role="status"
+          className="fixed bottom-16 left-1/2 -translate-x-1/2 lg:static lg:translate-x-0 z-40 w-[92%] max-w-sm lg:w-full rounded-lg border border-red-500/50 bg-black/95 px-3 py-2 text-[11px] font-mono text-gray-200 shadow-lg flex items-center justify-between gap-2"
+        >
+          <span className="leading-snug">
+            Hourly AI limit reached — avatar replies will now use keyword-based
+            local Q&amp;A, or type &apos;help&apos; in{" "}
+            {onSwitchToTerminal ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setLimitToastVisible(false);
+                  onSwitchToTerminal();
+                }}
+                className="text-green-400 hover:underline font-semibold cursor-pointer"
+              >
+                Try CLI
+              </button>
+            ) : (
+              "Try CLI"
+            )}
+            .
+          </span>
+          <button
+            type="button"
+            onClick={() => setLimitToastVisible(false)}
+            aria-label="Close notice"
+            className="text-gray-400 hover:text-red-400 flex-shrink-0 cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* Info Dialog */}
       {showInfoDialog && (
@@ -632,7 +677,11 @@ export default function TalkingAvatarPanel({
             </p>
             <p className="text-cyan-400 my-3">
               Remaining tokens:{" "}
-              <span className="font-bold text-green-400">
+              <span
+                className={`font-bold ${
+                  tokensExhausted ? "text-red-400" : "text-green-400"
+                }`}
+              >
                 {remainingTokens.toLocaleString()}
               </span>{" "}
               / {SESSION_TOKEN_LIMIT.toLocaleString()}{" "}
@@ -649,40 +698,53 @@ export default function TalkingAvatarPanel({
 
       {/* Holographic Avatar Card */}
       <div
-        className={`avatar-holo-card flex flex-col items-center p-3 sm:p-4 lg:p-5 overflow-hidden ${
+        className={`relative avatar-holo-card flex flex-col items-center p-3 sm:p-4 lg:p-5 overflow-hidden ${
           isSpeaking ? "is-speaking" : isListening ? "is-listening" : ""
         }`}
       >
-        <div className="w-full flex items-center justify-between text-[11px] h-4 mb-1">
+        <div className="w-full flex items-center justify-between text-[11px] h-6 mb-1">
           <span className="text-gray-500 font-mono">
             Tokens:{" "}
-            <span className="text-cyan-400">
+            <span
+              className={tokensExhausted ? "text-red-400 font-bold" : "text-cyan-400"}
+            >
               {sessionTokens.toLocaleString()}
             </span>{" "}
             / 10k
           </span>
-          {(isListening || isThinking || isSpeaking) && (
-            <span
-              className={`flex items-center gap-1.5 ${
-                isThinking ? "text-yellow-400" : "text-green-400"
-              }`}
-            >
+          <div className="flex items-center gap-2">
+            {(isListening || isThinking || isSpeaking) && (
               <span
-                className={`inline-block w-2 h-2 rounded-full ${
-                  isListening
-                    ? "bg-cyan-400 animate-ping"
-                    : isThinking
-                      ? "bg-yellow-400 animate-pulse"
-                      : "bg-green-400 animate-pulse"
+                className={`flex items-center gap-1.5 ${
+                  isThinking ? "text-yellow-400" : "text-green-400"
                 }`}
-              />
-              {isListening
-                ? "Listening..."
-                : isThinking
-                  ? "Thinking..."
-                  : "Speaking"}
-            </span>
-          )}
+              >
+                <span
+                  className={`inline-block w-2 h-2 rounded-full ${
+                    isListening
+                      ? "bg-cyan-400 animate-ping"
+                      : isThinking
+                        ? "bg-yellow-400 animate-pulse"
+                        : "bg-green-400 animate-pulse"
+                  }`}
+                />
+                {isListening
+                  ? "Listening..."
+                  : isThinking
+                    ? "Thinking..."
+                    : "Speaking"}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowInfoDialog((prev) => !prev)}
+              title="Avatar info & token limit"
+              aria-label="Avatar info and token limit"
+              className="w-6 h-6 rounded-full border border-gray-700 bg-black/80 text-cyan-400 hover:border-green-500 hover:text-green-400 flex items-center justify-center text-[11px] font-mono transition-colors cursor-pointer"
+            >
+              i
+            </button>
+          </div>
         </div>
 
         {/* 3D Kenji Avatar Container + 2D Fallback */}

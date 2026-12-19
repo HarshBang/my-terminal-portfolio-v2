@@ -188,7 +188,7 @@ export default function Terminal() {
   const [isTyping, setIsTyping] = useState(false);
   const [cursorPos, setCursorPos] = useState(0);
   const [isMultiLine, setIsMultiLine] = useState(false);
-  const [showMobileAvatar, setShowMobileAvatar] = useState(false);
+  const [showMobileAvatar, setShowMobileAvatar] = useState(true);
   const [initSeconds, setInitSeconds] = useState(0);
 
   const mobileTerminalRef = useRef<HTMLDivElement | null>(null);
@@ -264,7 +264,7 @@ export default function Terminal() {
   }, [isMultiLine, focusInput, scrollToBottom]);
 
   const handleAvatarThinking = useCallback((question: string) => {
-    if (typeof window === "undefined" || window.innerWidth < 1024) {
+    if (typeof window === "undefined") {
       return;
     }
 
@@ -294,10 +294,11 @@ export default function Terminal() {
 
   const handleAvatarSpeakStart = useCallback(
     (_question: string, answer: string, charSpeedMs: number) => {
-      if (typeof window === "undefined" || window.innerWidth < 1024) {
+      if (typeof window === "undefined") {
         return;
       }
 
+      const activeRef = getActiveTerminalRef();
       const thinkingKey = pendingThinkingKeyRef.current;
       pendingThinkingKeyRef.current = null;
       const resKey = `avatar-a-${keyCounterRef.current++}`;
@@ -306,7 +307,7 @@ export default function Terminal() {
           <Typewriter
             text={answer}
             speed={charSpeedMs}
-            terminalRef={desktopTerminalRef}
+            terminalRef={activeRef}
           />
         </div>
       );
@@ -322,7 +323,7 @@ export default function Terminal() {
         return [...prev, answerNode];
       });
     },
-    []
+    [getActiveTerminalRef]
   );
 
   const handleAvatarStop = useCallback(() => {
@@ -791,8 +792,15 @@ export default function Terminal() {
         Welcome to my interactive portfolio terminal!
       </p>
       <p className="text-white">
-        Type &apos;help&apos; to see available commands (or use the voice avatar
-        on the left).
+        Type &apos;help&apos; to see available commands
+        <span className="hidden lg:inline">
+          {" "}
+          (or use the voice avatar on the left).
+        </span>
+        <span className="lg:hidden">
+          {" "}
+          (or tap &apos;Talk to Avatar&apos; above).
+        </span>
       </p>
     </div>
   );
@@ -800,15 +808,15 @@ export default function Terminal() {
   return (
     <div className="bg-black text-white font-mono text-sm w-full h-[100dvh] overflow-hidden flex flex-col">
       {/* Header */}
-      <div className="flex-shrink-0 p-3 pb-0 lg:p-4 lg:pb-0">
-        <h1 className="text-xl sm:text-2xl text-green-500 font-bold">
+      <div className="flex-shrink-0 p-3 pb-0 lg:p-4 lg:pb-0 text-center lg:text-left">
+        <h1 className="text-xl sm:text-2xl text-green-500 font-bold my-1 lg:my-0">
           {PORTFOLIO_DATA.name}
         </h1>
-        <p className="text-gray-400 text-xs sm:text-sm truncate">
+        <p className="text-gray-400 text-xs sm:text-sm leading-snug">
           AI/ML &amp; Full-Stack Engineer
-          <span className="sm:hidden">, </span>
+          <span className="sm:hidden">,</span>
           <span className="hidden sm:inline"> | </span>
-          Building with Code &amp; Data
+          <span className="block sm:inline">Building with Code &amp; Data</span>
         </p>
       </div>
 
@@ -825,6 +833,7 @@ export default function Terminal() {
             onAvatarThinking={handleAvatarThinking}
             onAvatarSpeakStart={handleAvatarSpeakStart}
             onAvatarStop={handleAvatarStop}
+            onSwitchToTerminal={focusInput}
           />
         </div>
 
@@ -846,6 +855,10 @@ export default function Terminal() {
                 onAvatarThinking={handleAvatarThinking}
                 onAvatarSpeakStart={handleAvatarSpeakStart}
                 onAvatarStop={handleAvatarStop}
+                onSwitchToTerminal={() => {
+                  setShowMobileAvatar(false);
+                  setTimeout(focusInput, 100);
+                }}
               />
             </div>
           </div>
@@ -861,7 +874,7 @@ export default function Terminal() {
               }}
               className="text-red-400 hover:text-green-500 transition-colors text-xs flex items-center gap-1 py-1 cursor-pointer"
             >
-              {showMobileAvatar ? "Terminal ▲" : "Talk to Avatar ▼"}
+              {showMobileAvatar ? "Try CLI ▲" : "Talk to Avatar ▼"}
             </button>
           </div>
 
