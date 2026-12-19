@@ -167,6 +167,7 @@ export default function TalkingAvatarPanel({
 }: TalkingAvatarPanelProps) {
   const [lastAsked, setLastAsked] = useState<string | null>(null);
   const [isListening, setIsListening] = useState(false);
+  const [isThinking, setIsThinking] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [micSupported, setMicSupported] = useState(false);
   const [ttsSupported, setTtsSupported] = useState(false);
@@ -303,6 +304,7 @@ export default function TalkingAvatarPanel({
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
         window.speechSynthesis.cancel();
       }
+      setIsThinking(false);
       setIsSpeaking(false);
       if (notifyTerminal) {
         onAvatarStop?.();
@@ -332,11 +334,15 @@ export default function TalkingAvatarPanel({
       utterance.rate = speechRate;
       utterance.pitch = 1.0;
       utterance.onstart = () => {
+        setIsThinking(false);
         setIsSpeaking(true);
         onAvatarSpeakStart?.(questionText, text, charSpeedMs);
       };
       utterance.onend = () => setIsSpeaking(false);
-      utterance.onerror = () => setIsSpeaking(false);
+      utterance.onerror = () => {
+        setIsThinking(false);
+        setIsSpeaking(false);
+      };
       window.speechSynthesis.speak(utterance);
     },
     [onAvatarSpeakStart, selectedVoiceURI, speechRate, voices]
@@ -443,6 +449,8 @@ export default function TalkingAvatarPanel({
       const spokenText = sanitizeForSpeech(answerText);
 
       const commitResponseAndTokens = () => {
+        setIsThinking(false);
+        setIsSpeaking(true);
         if (tokensUsed > 0) {
           setSessionTokens(addTokenUsage(tokensUsed));
         }
@@ -525,7 +533,8 @@ export default function TalkingAvatarPanel({
 
       stopSpeaking();
       const requestId = ++speakRequestIdRef.current;
-      setIsSpeaking(true);
+      setIsThinking(true);
+      setIsSpeaking(false);
       setLastAsked(cleaned);
       onAvatarThinking?.(cleaned);
 
@@ -595,7 +604,7 @@ export default function TalkingAvatarPanel({
         onClick={() => setShowInfoDialog((prev) => !prev)}
         title="Avatar info & token limit"
         aria-label="Avatar info and token limit"
-        className="absolute top-1 right-1 z-20 w-7 h-7 rounded-full border border-gray-700 bg-black/80 text-cyan-400 hover:border-green-500 hover:text-green-400 flex items-center justify-center text-xs font-mono transition-colors cursor-pointer"
+        className="absolute top-2 right-3 z-20 w-7 h-7 rounded-full border border-gray-700 bg-black/80 text-cyan-400 hover:border-green-500 hover:text-green-400 flex items-center justify-center text-xs font-mono transition-colors cursor-pointer"
       >
         i
       </button>
@@ -640,7 +649,7 @@ export default function TalkingAvatarPanel({
 
       {/* Holographic Avatar Card */}
       <div
-        className={`avatar-holo-card flex flex-col items-center p-5 overflow-hidden ${
+        className={`avatar-holo-card flex flex-col items-center p-3 sm:p-4 lg:p-5 overflow-hidden ${
           isSpeaking ? "is-speaking" : isListening ? "is-listening" : ""
         }`}
       >
@@ -652,22 +661,32 @@ export default function TalkingAvatarPanel({
             </span>{" "}
             / 10k
           </span>
-          {(isListening || isSpeaking) && (
-            <span className="flex items-center gap-1.5 text-green-400">
+          {(isListening || isThinking || isSpeaking) && (
+            <span
+              className={`flex items-center gap-1.5 ${
+                isThinking ? "text-yellow-400" : "text-green-400"
+              }`}
+            >
               <span
                 className={`inline-block w-2 h-2 rounded-full ${
                   isListening
                     ? "bg-cyan-400 animate-ping"
-                    : "bg-green-400 animate-pulse"
+                    : isThinking
+                      ? "bg-yellow-400 animate-pulse"
+                      : "bg-green-400 animate-pulse"
                 }`}
               />
-              {isListening ? "Listening..." : "Speaking"}
+              {isListening
+                ? "Listening..."
+                : isThinking
+                  ? "Thinking..."
+                  : "Speaking"}
             </span>
           )}
         </div>
 
         {/* 3D Kenji Avatar Container + 2D Fallback */}
-        <div className="relative w-56 h-56 sm:w-60 sm:h-60 lg:w-64 lg:h-64 rounded-2xl overflow-hidden flex items-center justify-center">
+        <div className="relative w-44 h-44 sm:w-52 sm:h-52 lg:w-64 lg:h-64 rounded-2xl overflow-hidden flex items-center justify-center">
           <div
             ref={avatarContainerRef}
             className={`w-full h-full ${
@@ -717,11 +736,11 @@ export default function TalkingAvatarPanel({
               {isListening ? "✕ Cancel" : "🎤 Talk"}
             </button>
           )}
-          {isSpeaking && (
+          {(isThinking || isSpeaking) && (
             <button
               type="button"
               onClick={() => stopSpeaking(true)}
-              title="Stop speaking"
+              title="Stop"
               className="px-3.5 py-2 rounded-md text-xs font-mono border bg-red-500/20 border-red-400 text-red-300 hover:bg-red-500/30 transition-colors cursor-pointer"
             >
               ■ Stop

@@ -16,17 +16,25 @@ export const PORTFOLIO_DATA = {
   tagline: "AI/ML & Full-Stack Engineer | Building with Code and Data",
   welcomeRole:
     "Hi, I'm Harsh Bang, B.Tech CSE (Data Science) graduate & AI/ML Engineer.",
-  who: [
-    "AI/ML & Full-Stack Engineer (B.Tech CSE - Data Science, 9.25 CGPA).",
-    "I build GenAI agents, hybrid RAG systems, and scalable backends.",
-    "Core stack: Python, LangGraph, FastAPI, Next.js, PostgreSQL & AWS.",
-  ].join("\n"),
+  who: "AI/ML & Full-Stack Engineer (B.Tech CSE - Data Science graduate, 9.25 CGPA) building GenAI agents, hybrid RAG systems, and scalable backends with Python, LangGraph, FastAPI, Next.js, PostgreSQL, and AWS.",
   tech: [
-    "Programming & DB - Python, SQL, Java, PostgreSQL (pgvector), MongoDB",
-    "AI / ML & GenAI  - PyTorch, LangGraph, LangChain, LangSmith, RAG, XGBoost",
-    "Backend & Web    - FastAPI, Next.js, Node.js, Express, Streamlit",
-    "Cloud & DevOps   - AWS (S3, EC2, VPC, SageMaker), Docker, Alembic, Git",
-  ].join("\n"),
+    {
+      heading: "Programming & Databases:",
+      items: "Python, SQL, Java, PostgreSQL (pgvector), MongoDB, ChromaDB",
+    },
+    {
+      heading: "AI / ML & GenAI:",
+      items: "PyTorch, LangGraph, LangChain, LangSmith, RAG, Scikit-learn, XGBoost",
+    },
+    {
+      heading: "Backend & Web:",
+      items: "FastAPI, Next.js, Node.js, Express, Streamlit",
+    },
+    {
+      heading: "Cloud & DevOps:",
+      items: "AWS (S3, EC2, VPC, SageMaker AI), Docker, Alembic, Airflow, Git",
+    },
+  ],
   jobs: [
     {
       heading: "Feuji - AI/ML Intern | Aug 2026 - Present",
@@ -50,10 +58,10 @@ export const PORTFOLIO_DATA = {
     lines: [
       "B.Tech in Computer Science & Engineering (Data Science)",
       "Narsee Monjee Institute of Management Studies, Hyderabad",
-      "Duration: Sep 2022 - May 2026 | CGPA: 9.25/10",
+      "Graduated: May 2026 (Sep 2022 - May 2026) | CGPA: 9.25/10",
     ],
     coursework:
-      "Coursework: DSA, DBMS, OS, Networks, ML, Deep Learning, NLP, CV & Cloud.",
+      "Coursework: DSA, DBMS, Operating Systems, Computer Networks, Machine Learning, Deep Learning, NLP, Computer Vision, and Cloud Computing.",
   },
   wins: {
     publication: {
@@ -135,7 +143,6 @@ export const PORTFOLIO_DATA = {
   ] as ProjectItem[],
   contact: {
     email: "harshbang10@gmail.com",
-    phone: "(+91) 6305680649",
     linkedin: "https://linkedin.com/in/harshbang",
     linkedinLabel: "linkedin.com/in/harshbang",
     github: "https://github.com/HarshBang",

@@ -245,6 +245,13 @@ export default function Terminal() {
   }, [historyOutput, scrollToBottom]);
 
   useEffect(() => {
+    if (typeof window === "undefined" || !window.visualViewport) return;
+    const onResize = () => scrollToBottom();
+    window.visualViewport.addEventListener("resize", onResize);
+    return () => window.visualViewport?.removeEventListener("resize", onResize);
+  }, [scrollToBottom]);
+
+  useEffect(() => {
     const onComplete = () => {
       if (!isMultiLine) {
         setIsTyping(false);
@@ -266,11 +273,9 @@ export default function Terminal() {
     pendingThinkingKeyRef.current = thinkingKey;
 
     const cmdLine = (
-      <div key={cmdLineKey} className="flex mt-3">
-        <span className="text-cyan-400">bang@portfolio:~$</span>
-        <div className="ml-2 flex-1 text-green-500">
-          ask &quot;{question}&quot;
-        </div>
+      <div key={cmdLineKey} className="mt-3 break-words">
+        <span className="text-cyan-400 mr-2">bang@portfolio:~$</span>
+        <span className="text-green-500">&quot;{question}&quot;</span>
       </div>
     );
 
@@ -388,9 +393,9 @@ export default function Terminal() {
       const activeRef = getActiveTerminalRef();
       const cmdLineKey = `cmd-${keyCounterRef.current++}`;
       const cmdLine = (
-        <div key={cmdLineKey} className="flex mt-3">
-          <span className="text-cyan-400">bang@portfolio:~$</span>
-          <div className="ml-2 flex-1 text-green-500">{rawCommand}</div>
+        <div key={cmdLineKey} className="mt-3 break-words">
+          <span className="text-cyan-400 mr-2">bang@portfolio:~$</span>
+          <span className="text-green-500">{rawCommand}</span>
         </div>
       );
 
@@ -444,6 +449,28 @@ export default function Terminal() {
               durationMs: 120,
             });
           }
+        }
+        scheduleSequence(cmdLine, items);
+        setInput("");
+        setCursorPos(0);
+        return;
+      }
+
+      if (cmd === "tech") {
+        const items: Array<{ node: React.ReactNode; durationMs: number }> = [];
+        for (const group of PORTFOLIO_DATA.tech) {
+          items.push({
+            node: (
+              <div className="mt-3 text-yellow-400 font-bold">
+                {group.heading}
+              </div>
+            ),
+            durationMs: 100,
+          });
+          items.push({
+            node: <BulletLine text={group.items} terminalRef={activeRef} />,
+            durationMs: group.items.length * 10 + 80,
+          });
         }
         scheduleSequence(cmdLine, items);
         setInput("");
@@ -601,17 +628,6 @@ export default function Terminal() {
           {
             node: (
               <div className="flex items-center mt-1">
-                <span>Phone:</span>
-                <span className="text-green-400 font-bold ml-2">
-                  {PORTFOLIO_DATA.contact.phone}
-                </span>
-              </div>
-            ),
-            durationMs: 150,
-          },
-          {
-            node: (
-              <div className="flex items-center mt-1">
                 <span>LinkedIn:</span>
                 <a
                   href={PORTFOLIO_DATA.contact.linkedin}
@@ -654,9 +670,6 @@ export default function Terminal() {
           break;
         case "who":
           responseText = PORTFOLIO_DATA.who;
-          break;
-        case "tech":
-          responseText = PORTFOLIO_DATA.tech;
           break;
         case "study":
           responseText = `${PORTFOLIO_DATA.study.lines.join("\n")}\n\n${PORTFOLIO_DATA.study.coursework}`;
@@ -785,20 +798,21 @@ export default function Terminal() {
   );
 
   return (
-    <div className="bg-black text-white font-mono text-sm w-full h-screen flex flex-col">
+    <div className="bg-black text-white font-mono text-sm w-full h-[100dvh] overflow-hidden flex flex-col">
       {/* Header */}
-      <div className="flex-shrink-0 p-4 pb-0">
-        <h1 className="text-2xl text-green-500 font-bold">
+      <div className="flex-shrink-0 p-3 pb-0 lg:p-4 lg:pb-0">
+        <h1 className="text-xl sm:text-2xl text-green-500 font-bold">
           {PORTFOLIO_DATA.name}
         </h1>
-        <p className="text-gray-400">
-          <span className="block sm:inline">AI/ML &amp; Full-Stack Engineer</span>
+        <p className="text-gray-400 text-xs sm:text-sm truncate">
+          AI/ML &amp; Full-Stack Engineer
+          <span className="sm:hidden">, </span>
           <span className="hidden sm:inline"> | </span>
-          <span className="block sm:inline">Building with Code and Data</span>
+          Building with Code &amp; Data
         </p>
       </div>
 
-      <hr className="border-gray-700 border-t-2 my-4" />
+      <hr className="border-gray-700 border-t-2 my-2 lg:my-4" />
 
       {/* Main Split Body */}
       <div
@@ -947,11 +961,11 @@ export default function Terminal() {
 
       {/* Footer */}
       <div className="flex-shrink-0 bg-black">
-        <div className="flex justify-between items-center px-4 py-3">
-          <span className="text-green-500 text-xs sm:text-sm">
+        <div className="flex flex-col items-start gap-0.5 sm:flex-row sm:justify-between sm:items-center px-4 py-2 lg:py-3">
+          <span className="order-2 sm:order-1 text-green-500 text-xs sm:text-sm">
             Terminal initialized [{initSeconds}]
           </span>
-          <span className="text-green-500 text-xs sm:text-sm">
+          <span className="order-1 sm:order-2 text-green-500 text-xs sm:text-sm">
             <LiveClock />
           </span>
         </div>
