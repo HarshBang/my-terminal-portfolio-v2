@@ -1,8 +1,18 @@
-# Harsh Bang — Interactive Terminal & 3D Voice Portfolio
+# Interactive Terminal & 3D Voice Portfolio
 
-An interactive terminal portfolio built with **Next.js (App Router)**, **React**, **Tailwind CSS**, a **3D WebGL talking avatar** (`@interviewflowai/talking-avatar`), **free Microsoft Edge Neural TTS** (`msedge-tts`), **Groq LLM Q&A**, and **LangSmith** tracing — ready for static + serverless deployment on **Netlify**.
+![Next.js](https://img.shields.io/badge/Next.js-App_Router-black?logo=next.js)
+![React](https://img.shields.io/badge/React-19-61DAFB?logo=react)
+![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript)
+![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4-06B6D4?logo=tailwindcss)
+![Groq](https://img.shields.io/badge/LLM-Groq-orange)
+![WebGL](https://img.shields.io/badge/3D-WebGL-purple)
+![Netlify](https://img.shields.io/badge/Deploy-Netlify-00C7B7?logo=netlify)
+![Status](https://img.shields.io/badge/Status-Live-brightgreen)
 
----
+A portfolio built with **Next.js**, **React**, **Tailwind CSS**, a **3D WebGL talking avatar** (`@interviewflowai/talking-avatar`), **free Microsoft Edge Neural TTS** (`msedge-tts`), **Groq LLM Q&A**, and **LangSmith** tracing — ready for static + serverless deployment on **Netlify**.
+
+<img width="1270" height="602" alt="Screenshot 2026-12-20 135500" src="https://github.com/user-attachments/assets/0fc97b0a-03f4-42b6-b70c-aaaa5dd89369" />
+
 
 ## Features
 
@@ -20,7 +30,6 @@ An interactive terminal portfolio built with **Next.js (App Router)**, **React**
 - **Observability**
   - LangSmith tracing via `traceable` (`LANGSMITH_AGENT_ID`, `LANGSMITH_AGENT_ENVIRONMENT`).
 
----
 
 ## Project Structure
 
